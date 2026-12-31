@@ -1,0 +1,21 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: verify core crate has zero dependencies and no unsafe
+        run: |
+          ! grep -rn "unsafe" src/
+          test "$(cargo tree -p misdecode | wc -l)" -eq 1
+      - run: cargo test --release -p misdecode
+      - run: cargo build --release --workspace
+      - run: ./target/release/oracle 1000 exhaustive
+      - run: ./target/release/oracle 0 boundary
+      - run: ./target/release/oracle 400 sampled
+      - run: python3 mutants.py | tee m.txt && python3 mutants.py boundary | tee b.txt
+      - name: every mutant caught by some tier
+        run: for m in M1 M2 M3 M4 M5 M6; do cat m.txt b.txt | grep "^$m .*CAUGHT"; done
