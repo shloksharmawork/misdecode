@@ -1,0 +1,2 @@
+M3 UTF-8 lead pruning off by one           CAUGHT  ['boundary: FAILURES: 21']
+M5 writer omits one bincode2 u16 shape     CAUGHT  ['boundary: FAILURES: 6']

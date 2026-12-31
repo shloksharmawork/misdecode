@@ -1,0 +1,49 @@
+rustc 1.91.1 (ed61e7d7e 2025-11-07) (built from a source tarball)
+$ cargo test --release -p misdecode
+   Compiling misdecode v0.0.1 (/home/claude/misdecode)
+    Finished `release` profile [optimized] target(s) in 6.95s
+     Running unittests src/lib.rs (target/release/deps/misdecode-1b75c4e040e341a1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/release/deps/misdecode-4bd24e10c99bd16d)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/regressions.rs (target/release/deps/regressions-75e2b56be2660a4e)
+
+running 4 tests
+test compatibility_is_not_transitive ... ok
+test duplicate_map_keys_are_not_a_wrong_value ... ok
+test known_classes ... ok
+test unmodelled_wire_attributes_are_refused ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests misdecode
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+$ cargo tree -p misdecode
+misdecode v0.0.1 (/home/claude/misdecode)
+$ grep -c unsafe src/*.rs
+src/engine.rs:0
+src/lib.rs:0
+src/main.rs:0
+src/schema.rs:0
+  1177 src/engine.rs
+     4 src/lib.rs
+   105 src/main.rs
+   372 src/schema.rs
+   419 oracle/src/lib.rs
+   342 oracle/src/main.rs
+    24 oracle/src/bin/confirm.rs
+   156 oracle/src/bin/dora.rs
+    45 tests/regressions.rs
+  2644 total

@@ -1,0 +1,17 @@
+$ time misdecode <dora> --codec bincode2
+wall 6.500s
+exit=1
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   SILENT      accepted, wrong value   [505983 paths]
+  first wrong field: daemon_ids
+  witness (minimality not proven; none of <= 44 bytes exists) (48 bytes): 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 05 00 00 01 01 01 02 10 00 00 00 fd 00 00 00 00 01 00 00 00 fd 00 00 00 00 01 00 00 00
+    writer meant: {uuid: uuid:00000000000000000000000000000000, name: None, descriptor_json: "", status: Failed{error: ""}, daemon_ids: [], node_to_daemon: {"\u{1}": "\u{10}\0"}, uv: false, generation: 0, created_at: 4294967296, updated_at: 4294967296}
+    reader got  : {uuid: uuid:00000000000000000000000000000000, name: None, descriptor_json: "", status: Failed{error: "", terminal: false}, daemon_ids: [{machine_id: Some("\u{2}"), uuid: uuid:000000fd0000000001000000fd000000}], node_to_daemon: {}, uv: true, generation: 0, created_at: 0, updated_at: 0}
+old code reads NEW data   SILENT      accepted, wrong value   [37 paths]
+  first wrong field: generation
+  shortest witness (28 bytes): 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 05 00 00 00 00 00 01 00 00
+    writer meant: {uuid: uuid:00000000000000000000000000000000, name: None, descriptor_json: "", status: Failed{error: "", terminal: false}, daemon_ids: [], node_to_daemon: {}, uv: false, generation: 1, created_at: 0, updated_at: 0}
+    reader got  : {uuid: uuid:00000000000000000000000000000000, name: None, descriptor_json: "", status: Failed{error: ""}, daemon_ids: [], node_to_daemon: {}, uv: false, generation: 0, created_at: 1, updated_at: 0}
+
+$ cmp run1 run2
+identical

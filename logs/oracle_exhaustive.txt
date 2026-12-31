@@ -1,0 +1,9 @@
+tier=exhaustive schema_pairs=1000 checks=3000 generator_skips=1418 values_through_real_codecs=5458992
+   verdicts={"Compatible": 372, "Ignored": 75, "Loud": 529, "Silent": 2024}
+   analyzer ms per check: median=0 p99=0 max=0
+   witnesses_audited=2628 minimality_checked=2628 floor_checked=0
+FAILURES: 0
+
+real	0m17.229s
+user	0m16.949s
+sys	0m0.240s

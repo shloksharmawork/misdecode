@@ -1,0 +1,20 @@
+$ confirm postcard fixtures/edge/variant_insert.old.rs fixtures/edge/variant_insert.new.rs - new-reads-old "01 00"
+real codec: Silent | analyzer replay says wrong value: true
+$ confirm bincode1 fixtures/edge/field_swap.old.rs fixtures/edge/field_swap.new.rs - new-reads-old "01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
+real codec: Silent | analyzer replay says wrong value: true
+$ confirm postcard fixtures/edge/signedness.old.rs fixtures/edge/signedness.new.rs - new-reads-old "01"
+real codec: Silent | analyzer replay says wrong value: true
+$ confirm postcard fixtures/edge/bound_break.old.rs fixtures/edge/bound_break.new.rs - new-reads-old "03 00 00 00"
+real codec: Silent | analyzer replay says wrong value: true
+$ confirm postcard fixtures/limits/map_dup.old.rs fixtures/limits/map_dup.new.rs - new-reads-old "02 01 01 01 01"
+real codec: Fine | analyzer replay says wrong value: false
+
+$ misdecode <dora fixture> --codec bincode2 --max-paths 1000
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   UNDECIDED   budget exhausted or unconfirmed difference: NOT a pass   [1002 paths]
+old code reads NEW data   SILENT      accepted, wrong value   [37 paths]
+  first wrong field: generation
+  shortest witness (28 bytes): 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 05 00 00 00 00 00 01 00 00
+    writer meant: {uuid: uuid:00000000000000000000000000000000, name: None, descriptor_json: "", status: Failed{error: "", terminal: false}, daemon_ids: [], node_to_daemon: {}, uv: false, generation: 
+    reader got  : {uuid: uuid:00000000000000000000000000000000, name: None, descriptor_json: "", status: Failed{error: ""}, daemon_ids: [], node_to_daemon: {}, uv: false, generation: 0, created_at: 1,
+exit=1

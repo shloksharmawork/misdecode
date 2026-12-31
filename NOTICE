@@ -1,0 +1,15 @@
+misdecode
+Copyright (c) 2026 Shlok Sharma
+
+Licensed under either of:
+- Apache License, Version 2.0 (LICENSE-APACHE or http://www.apache.org/licenses/LICENSE-2.0)
+- MIT License (LICENSE-MIT or http://opensource.org/licenses/MIT)
+at your option.
+
+Third-Party Fixtures:
+- fixtures/dora/old.rs and fixtures/dora/new.rs (and the mirrored struct layout
+  in oracle/src/bin/dora.rs) are derived from dora-rs/dora
+  (libraries/coordinator-store/src/lib.rs at commit 3d33cf1e~1 and 3d33cf1e,
+  fix in PR #2473: https://github.com/dora-rs/dora/pull/2473), licensed under
+  the Apache License, Version 2.0. NodeId and comments were removed and
+  dora_message::common::DaemonId was inlined for standalone analysis.

@@ -1,0 +1,8 @@
+tier=boundary   utf8_byte_strings=16843009
+   retype_checks=60 values_through_real_codecs=3932160
+   writer_coverage_values=1648515 shape_samples_reencoded=176000
+FAILURES: 0
+
+real	0m29.404s
+user	0m29.240s
+sys	0m0.013s

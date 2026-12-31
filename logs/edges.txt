@@ -1,0 +1,142 @@
+
+$ misdecode fixtures/edge/variant_insert.old.rs fixtures/edge/variant_insert.new.rs --codec postcard
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   SILENT      accepted, wrong value   [11 paths]
+  first wrong field: (the value itself)
+  shortest witness (2 bytes): 01 00
+    writer meant: Withdraw{amount: 0}
+    reader got  : Hold{amount: 0}
+old code reads NEW data   SILENT      accepted, wrong value   [12 paths]
+  first wrong field: (the value itself)
+  shortest witness (2 bytes): 01 00
+    writer meant: Hold{amount: 0}
+    reader got  : Withdraw{amount: 0}
+exit=1
+
+$ misdecode fixtures/edge/field_swap.old.rs fixtures/edge/field_swap.new.rs --codec bincode1
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   SILENT      accepted, wrong value   [2 paths]
+  first wrong field: dst
+  shortest witness (16 bytes): 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+    writer meant: {src: 1, dst: 0}
+    reader got  : {dst: 1, src: 0}
+old code reads NEW data   SILENT      accepted, wrong value   [2 paths]
+  first wrong field: src
+  shortest witness (16 bytes): 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+    writer meant: {dst: 1, src: 0}
+    reader got  : {src: 1, dst: 0}
+exit=1
+
+$ misdecode fixtures/edge/variant_append.old.rs fixtures/edge/variant_append.new.rs --codec postcard
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   COMPATIBLE  within bounds   [2 paths]
+old code reads NEW data   LOUD        rejects some values; no wrong value within bounds   [3 paths]
+  shortest rejected input (2 bytes): 02 00
+    writer meant: Delete{0: ""}
+    reader got  : <error: tag or length out of range>
+exit=2
+
+$ misdecode fixtures/edge/signedness.old.rs fixtures/edge/signedness.new.rs --codec postcard
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   SILENT      accepted, wrong value   [5 paths]
+  first wrong field: n
+  shortest witness (1 bytes): 01
+    writer meant: {n: 1}
+    reader got  : {n: -1}
+old code reads NEW data   SILENT      accepted, wrong value   [5 paths]
+  first wrong field: n
+  shortest witness (1 bytes): 01
+    writer meant: {n: -1}
+    reader got  : {n: 1}
+exit=1
+
+$ misdecode fixtures/edge/rename.old.rs fixtures/edge/rename.new.rs --codec postcard
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   SILENT      accepted, wrong value   [10 paths]
+  first wrong field: source
+  shortest witness (1 bytes): 01
+    writer meant: {src: 1}
+    reader got  : {source: 1}
+old code reads NEW data   SILENT      accepted, wrong value   [10 paths]
+  first wrong field: src
+  shortest witness (1 bytes): 01
+    writer meant: {source: 1}
+    reader got  : {src: 1}
+exit=1
+
+$ misdecode fixtures/edge/rename.old.rs fixtures/edge/rename.new.rs --codec postcard --rename src=source
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   COMPATIBLE  within bounds   [1 paths]
+old code reads NEW data   COMPATIBLE  within bounds   [1 paths]
+exit=0
+
+$ misdecode fixtures/edge/skip_attr.old.rs fixtures/edge/skip_attr.new.rs --codec postcard
+error: fixtures/edge/skip_attr.new.rs: refusing: #[serde(skip_serializing_if="Option::is_none")] changes the wire format and is not modelled
+exit=64
+
+$ misdecode fixtures/edge/bound_break.old.rs fixtures/edge/bound_break.new.rs --codec postcard
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   LOUD        rejects some values; no wrong value within bounds   [12 paths]
+  shortest rejected input (1 bytes): 00
+    writer meant: {s: ""}
+    reader got  : <error: unexpected end of input>
+old code reads NEW data   SILENT      accepted, wrong value   [9 paths]
+  first wrong field: s
+  shortest witness (4 bytes): 01 00 00 00
+    writer meant: {a: 1, b: false, c: false, d: false}
+    reader got  : {s: "\0"}
+exit=1
+
+$ misdecode fixtures/edge/bound_break.old.rs fixtures/edge/bound_break.new.rs --codec postcard --bound 3
+checked: every integer value; strings <= 3 bytes (ASCII only above 2); Vec <= 3 items; maps <= 1 entry
+new code reads OLD data   SILENT      accepted, wrong value   [19 paths]
+  first wrong field: a
+  shortest witness (4 bytes): 03 00 00 00
+    writer meant: {s: "\0\0\0"}
+    reader got  : {a: 3, b: false, c: false, d: false}
+old code reads NEW data   SILENT      accepted, wrong value   [9 paths]
+  first wrong field: s
+  shortest witness (4 bytes): 01 00 00 00
+    writer meant: {a: 1, b: false, c: false, d: false}
+    reader got  : {s: "\0"}
+exit=1
+
+# version history: adjacent pairs are not enough
+
+$ misdecode history/v1.rs history/v2.rs --codec postcard
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   IGNORED     known fields correct; extra bytes dropped   [1 paths]
+  shortest example (2 bytes): 00 00
+    writer meant: {a: 0, x: 0}
+    reader got  : {a: 0}
+old code reads NEW data   LOUD        rejects some values; no wrong value within bounds   [1 paths]
+  shortest rejected input (1 bytes): 00
+    writer meant: {a: 0}
+    reader got  : <error: unexpected end of input>
+exit=2
+
+$ misdecode history/v2.rs history/v3.rs --codec postcard
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   LOUD        rejects some values; no wrong value within bounds   [1 paths]
+  shortest rejected input (1 bytes): 00
+    writer meant: {a: 0}
+    reader got  : <error: unexpected end of input>
+old code reads NEW data   IGNORED     known fields correct; extra bytes dropped   [1 paths]
+  shortest example (2 bytes): 00 00
+    writer meant: {a: 0, y: 0}
+    reader got  : {a: 0}
+exit=2
+
+$ misdecode history/v1.rs history/v3.rs --codec postcard
+checked: every integer value; strings <= 2 bytes; Vec <= 2 items; maps <= 1 entry
+new code reads OLD data   SILENT      accepted, wrong value   [1 paths]
+  first wrong field: y
+  shortest witness (2 bytes): 00 01
+    writer meant: {a: 0, x: 1}
+    reader got  : {a: 0, y: 1}
+old code reads NEW data   SILENT      accepted, wrong value   [1 paths]
+  first wrong field: x
+  shortest witness (2 bytes): 00 01
+    writer meant: {a: 0, y: 1}
+    reader got  : {a: 0, x: 1}
+exit=1

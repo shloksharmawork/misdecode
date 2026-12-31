@@ -1,0 +1,6 @@
+M1 aligned skip ignores the field path     CAUGHT  ['exhaustive: PANIC ["thread \'main\' (1355) panicked at src/engine.rs:893:9:"]', 'sampled: FAILURES: 0']
+M2 no sign-byte case split                 CAUGHT  ['exhaustive: FAILURES: 12', 'sampled: FAILURES: 2']
+M3 UTF-8 lead pruning off by one           SURVIVED ['exhaustive: FAILURES: 0', 'sampled: FAILURES: 0']
+M4 tag/length enumeration skips max        CAUGHT  ['exhaustive: PANIC ["thread \'main\' (1847) panicked at src/engine.rs:170:9:"]', 'sampled: PANIC ["thread \'main\' (1848) panicked at src/engine.rs:170:9:"]']
+M5 writer omits one bincode2 u16 shape     SURVIVED ['exhaustive: FAILURES: 0', 'sampled: FAILURES: 0']
+M6 variant names not compared              CAUGHT  ['exhaustive: FAILURES: 14', 'sampled: FAILURES: 0']

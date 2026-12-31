@@ -1,0 +1,25 @@
+== witness replay (real derive types, bincode 2.0.1 standard())
+old wrote : Record { uuid: 00000000-0000-0000-0000-000000000000, name: None, descriptor_json: "", status: Failed { error: "" }, daemon_ids: [], node_to_daemon: {"\u{1}": "\u{10}\0"}, uv: false, generation: 0, created_at: 4294967296, updated_at: 4294967296 }
+new read  : Ok, 48/48 bytes
+            Record { uuid: 00000000-0000-0000-0000-000000000000, name: None, descriptor_json: "", status: Failed { error: "", terminal: false }, daemon_ids: [DaemonId { machine_id: Some("\u{2}"), uuid: 000000fd-0000-0000-0100-0000fd000000 }], node_to_daemon: {}, uv: true, generation: 0, created_at: 0, updated_at: 0 }
+new wrote : Record { uuid: 00000000-0000-0000-0000-000000000000, name: None, descriptor_json: "", status: Failed { error: "", terminal: false }, daemon_ids: [], node_to_daemon: {}, uv: false, generation: 1, created_at: 0, updated_at: 0 }
+old read  : Ok, 27/28 bytes
+            Record { uuid: 00000000-0000-0000-0000-000000000000, name: None, descriptor_json: "", status: Failed { error: "" }, daemon_ids: [], node_to_daemon: {}, uv: false, generation: 0, created_at: 1, updated_at: 0 }
+
+== what does realistic data do? 200000 Failed records per direction
+example (old reads new): wrote gen=3 created=1790970765340 daemons=1 map=2 uv=false | read gen=3 created=1790970765340 daemons=1 map=2 uv=false
+  differs: daemon_ids
+    wrote [DaemonId { machine_id: None, uuid: ea2717ef-ed4e-441a-898d-b8972caf685e }]
+    read  [DaemonId { machine_id: Some(""), uuid: ea2717ef-ed4e-441a-898d-b8972caf685e }]
+new reads old : correct=0 error=200000 silent_wrong=0
+old reads new : correct=0 error=161057 silent_wrong=38943
+        1  terminal=false wrong: daemons_LOST+node_to_daemon+timestamps
+     4507  terminal=false wrong: generation+timestamps
+     5119  terminal=false wrong: node_to_daemon+generation+timestamps
+      447  terminal=false wrong: node_to_daemon+timestamps
+     5186  terminal=false wrong: node_to_daemon+uv+generation+timestamps
+      478  terminal=false wrong: node_to_daemon+uv+timestamps
+     1105  terminal=false wrong: timestamps
+     4390  terminal=false wrong: uv+generation+timestamps
+     1111  terminal=false wrong: uv+timestamps
+    16599  terminal=true  wrong: machine_id

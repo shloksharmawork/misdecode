@@ -1,0 +1,20 @@
+[package]
+name = "misdecode"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Find silent wrong-value byte witnesses for Rust postcard and bincode schema changes"
+repository = "https://github.com/shloksharmawork/misdecode"
+readme = "README.md"
+keywords = ["postcard", "bincode", "serialization", "schema-evolution", "compatibility"]
+categories = ["command-line-utilities", "development-tools::testing"]
+
+[dependencies]
+
+
+[profile.release]
+debug-assertions = false
+overflow-checks = true
+
+[workspace]
+members = ["oracle"]
