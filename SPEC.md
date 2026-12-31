@@ -105,5 +105,5 @@ The `terminal` change is in tag v1.0.0-rc.3 without the fix; v1.0.0-rc.4 has bot
 These were checked through search results and abstracts, not full reading.
 
 ## Unverified
-CI workflow not yet run on GitHub Actions; no legal patent review; no users yet.
-(v0.1.0 verified on WSL2 Ubuntu 24.04 with `rustc 1.101.0`: `edges` + `regressions` 11/11, `dora` 4.18 s byte-identical, exhaustive 3,000 checks 0 failures, boundary 0 failures, sampled 1,200 checks 0 failures / 19 UNDECIDED, mutants 6/6 caught across tiers.)
+No legal patent review; no users yet.
+(v0.1.0 verified on GitHub Actions `ubuntu-24.04` at `217870c` and WSL2 Ubuntu 24.04 with `rustc 1.101.0`: `edges` + `regressions` 11/11, `dora` 4.18 s byte-identical, exhaustive 3,000 checks 0 failures, boundary 0 failures, sampled 1,200 checks 0 failures / 19 UNDECIDED, mutants 6/6 caught across tiers.)

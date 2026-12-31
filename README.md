@@ -1,5 +1,11 @@
 # misdecode
 
+[![CI](https://github.com/shloksharmawork/misdecode/actions/workflows/ci.yml/badge.svg)](https://github.com/shloksharmawork/misdecode/actions/workflows/ci.yml)
+![Rust](https://img.shields.io/badge/Rust-2021%20edition-orange)
+![Core deps: 0](https://img.shields.io/badge/core%20deps-0-brightgreen)
+![Unsafe: 0](https://img.shields.io/badge/unsafe-0-brightgreen)
+![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
+
 Find concrete wrong-value byte witnesses for Rust `postcard`, `bincode` 1, and `bincode` 2 schema changes.
 
 `misdecode` runs the writer and reader decoders in lockstep over byte sets (no SMT solver, zero dependencies in the core crate, zero `unsafe`). For a declared subset of Rust types, it checks **all modelled integer values** and **bounded container lengths** (`String` <= 2 bytes, `Vec` <= 2 items, maps <= 1 entry by default), then prints the exact wire bytes when one schema version accepts data written by another with a different value.
