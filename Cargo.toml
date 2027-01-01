@@ -8,6 +8,7 @@ repository = "https://github.com/shloksharmawork/misdecode"
 readme = "README.md"
 keywords = ["postcard", "bincode", "serialization", "schema-evolution", "compatibility"]
 categories = ["command-line-utilities", "development-tools::testing"]
+exclude = ["oracle/", "logs/", "mutants.py", "confirm.sh", "run_edges.sh", ".github/"]
 
 [dependencies]
 

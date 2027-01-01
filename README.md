@@ -8,6 +8,8 @@
 
 Find concrete wrong-value byte witnesses for Rust `postcard`, `bincode` 1, and `bincode` 2 schema changes.
 
+![misdecode terminal demo](assets/demo.svg)
+
 `misdecode` runs the writer and reader decoders in lockstep over byte sets (no SMT solver, zero dependencies in the core crate, zero `unsafe`). For a declared subset of Rust types, it checks **all modelled integer values** and **bounded container lengths** (`String` <= 2 bytes, `Vec` <= 2 items, maps <= 1 entry by default), then prints the exact wire bytes when one schema version accepts data written by another with a different value.
 
 ```text
