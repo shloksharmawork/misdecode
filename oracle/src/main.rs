@@ -1,5 +1,5 @@
 //! Differential: analyzer verdicts vs. the real codec crates on random schema pairs.
-use misdecode::engine::{check, Bounds, Codec, Verdict, Witness};
+use misdecode::engine::{check, check_codecs, Bounds, Codec, Verdict, Witness};
 use misdecode::schema::{Field, Type, Variant};
 use oracle::*;
 use std::collections::BTreeMap;
@@ -118,15 +118,120 @@ impl Gen {
 
 /// A witness must be something the real writer can produce, and behave as claimed.
 fn audit(c: Codec, x: &Witness, want: Outcome, w: &Type, r: &Type) -> Result<(), String> {
-    let (v, used) = decode(c, w, &x.bytes).map_err(|e| format!("real writer type cannot decode witness: {e}"))?;
-    if used != x.bytes.len() || encode(c, &v, w) != x.bytes {
+    audit_codecs(c, c, x, want, w, r)
+}
+
+fn audit_codecs(wc: Codec, rc: Codec, x: &Witness, want: Outcome, w: &Type, r: &Type) -> Result<(), String> {
+    let (v, used) = decode(wc, w, &x.bytes).map_err(|e| format!("real writer type cannot decode witness: {e}"))?;
+    if used != x.bytes.len() || encode(wc, &v, w) != x.bytes {
         return Err(format!("witness {:02x?} is not a real encoder output", x.bytes));
     }
-    let got = judge(c, &x.bytes, &v, w, r);
+    let got = match decode(rc, r, &x.bytes) {
+        Err(_) => Outcome::Loud,
+        Ok((rv, rused)) => {
+            if translate(&v, w, r).as_ref() != Some(&rv) {
+                Outcome::Silent
+            } else if rused < x.bytes.len() {
+                Outcome::Ignored
+            } else {
+                Outcome::Fine
+            }
+        }
+    };
     if got != want {
-        return Err(format!("witness claimed {want:?}, real codec says {got:?}: {:02x?}", x.bytes));
+        return Err(format!("witness claimed {want:?}, real codec ({wc:?}->{rc:?}) says {got:?}: {:02x?}", x.bytes));
     }
     Ok(())
+}
+
+fn cross(pairs: u64) -> Vec<String> {
+    let codecs = [Codec::Postcard, Codec::Bincode1, Codec::Bincode2];
+    let mut ordered = Vec::new();
+    for &wc in &codecs {
+        for &rc in &codecs {
+            if wc != rc {
+                ordered.push((wc, rc));
+            }
+        }
+    }
+    let mut fail = Vec::new();
+    let mut hist: BTreeMap<String, u64> = BTreeMap::new();
+    let (mut values, mut witnesses) = (0u64, 0u64);
+    for (small, limit) in [(true, pairs / 2), (false, pairs - pairs / 2)] {
+        let (mut done, mut seed) = (0u64, 0u64);
+        while done < limit {
+            seed += 1;
+            let mut g = Gen { r: Rng(seed * 6151 + if small { 11 } else { 29 }), n: 0, small };
+            let w = g.strukt(2);
+            let mut r = w.clone();
+            if g.r.below(2) == 0 {
+                g.mutate(&mut r);
+            }
+            let space = if small { all_values(&w, 30_000) } else { None };
+            if small && (space.is_none() || all_values(&r, 1_000_000).is_none()) {
+                continue;
+            }
+            done += 1;
+            let vals: Vec<V> = match &space {
+                Some(v) => v.clone(),
+                None => (0..1500).map(|_| random_value(&w, &mut g.r)).collect(),
+            };
+            for &(wc, rc) in &ordered {
+                let b = Bounds { paths: 200_000, minimize: 60_000, ..Bounds::default() };
+                let rep = check_codecs(wc, rc, &w, &r, b);
+                *hist.entry(format!("{:?}", rep.verdict)).or_insert(0) += 1;
+                let mut worst = Outcome::Fine;
+                let mut shortest = [usize::MAX; 4];
+                for v in &vals {
+                    let bytes = encode(wc, v, &w);
+                    let o = match decode(rc, &r, &bytes) {
+                        Err(_) => Outcome::Loud,
+                        Ok((rv, rused)) => {
+                            if translate(v, &w, &r).as_ref() != Some(&rv) {
+                                Outcome::Silent
+                            } else if rused < bytes.len() {
+                                Outcome::Ignored
+                            } else {
+                                Outcome::Fine
+                            }
+                        }
+                    };
+                    worst = worst.max(o);
+                    shortest[o as usize] = shortest[o as usize].min(bytes.len());
+                }
+                values += vals.len() as u64;
+                let claimed = match rep.verdict {
+                    Verdict::Compatible => Some(Outcome::Fine),
+                    Verdict::Ignored => Some(Outcome::Ignored),
+                    Verdict::Loud => Some(Outcome::Loud),
+                    Verdict::Silent => Some(Outcome::Silent),
+                    Verdict::Undecided => None,
+                };
+                let Some(claimed) = claimed else { continue };
+                if (small && claimed != worst) || (!small && worst > claimed) {
+                    fail.push(format!("cross(small={small}) seed={seed} {wc:?}->{rc:?}: analyzer={claimed:?} oracle={worst:?}\n   W={w:?}\n   R={r:?}"));
+                    continue;
+                }
+                for (slot, want) in [(&rep.silent, Outcome::Silent), (&rep.loud, Outcome::Loud), (&rep.ignored, Outcome::Ignored)] {
+                    if want != claimed {
+                        continue;
+                    }
+                    let x = slot.as_ref().expect("witness for verdict");
+                    witnesses += 1;
+                    if let Err(e) = audit_codecs(wc, rc, x, want, &w, &r) {
+                        fail.push(format!("cross(small={small}) seed={seed} {wc:?}->{rc:?}: {e}"));
+                    }
+                    if small && rep.complete && x.bytes.len() != shortest[want as usize] {
+                        fail.push(format!("cross(small={small}) seed={seed} {wc:?}->{rc:?}: witness len {} != min {}", x.bytes.len(), shortest[want as usize]));
+                    }
+                }
+            }
+        }
+    }
+    println!("tier=cross      schema_pairs={pairs} checks={} values_through_real_codecs={values}", pairs * 6);
+    println!("   verdicts={hist:?}");
+    println!("   witnesses_audited={witnesses}");
+    fail
 }
 
 /// Targets what random schemas miss: full 16-bit value spaces and raw UTF-8 acceptance.
@@ -238,6 +343,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.get(1).map(String::as_str) == Some("boundary") {
         let fail = boundary();
+        println!("FAILURES: {}", fail.len());
+        fail.iter().take(6).for_each(|f| println!("{f}"));
+        std::process::exit(!fail.is_empty() as i32);
+    }
+    if args.get(1).map(String::as_str) == Some("cross") {
+        let pairs: u64 = args.first().and_then(|s| s.parse().ok()).unwrap_or(100);
+        let fail = cross(pairs);
         println!("FAILURES: {}", fail.len());
         fail.iter().take(6).for_each(|f| println!("{f}"));
         std::process::exit(!fail.is_empty() as i32);

@@ -230,7 +230,57 @@ fn undecided_exit_code_and_help_version() {
     assert_eq!(bin(&["--help"]).status.code(), Some(0));
     let ver = bin(&["--version"]);
     assert_eq!(ver.status.code(), Some(0));
-    assert!(text(&ver).contains("0.1.0"));
+    assert!(text(&ver).contains("0.2.0"));
+}
+
+#[test]
+fn cross_codec_migration_checks_work_and_validate_flags() {
+    // Identical struct migrated from bincode1 (fixed u16=2B) to postcard (varint u16=1B for small values).
+    let s1 = temp_file("xc_old", "struct Msg { a: u16, b: u8 }");
+    let s2 = temp_file("xc_new", "struct Msg { a: u16, b: u8 }");
+
+    let out = bin(&[
+        s1.to_str().unwrap(),
+        s2.to_str().unwrap(),
+        "--old-codec",
+        "bincode1",
+        "--new-codec",
+        "postcard",
+    ]);
+    let stdout = text(&out);
+    assert_eq!(out.status.code(), Some(1), "stdout={stdout} stderr={}", err_text(&out));
+    assert!(stdout.contains("codecs: OLD=bincode1 NEW=postcard"));
+    assert!(stdout.contains("SILENT"));
+    // bincode1 {a: 1, b: 0} = [01, 00, 00] -> postcard reads {a: 1, b: 0} (Wait: {a: 0, b: 1} = [00, 00, 01] -> postcard reads {a: 0, b: 0}!)
+    // bincode1 {a: 256, b: 0} = 00 01 00 -> postcard reads {a: 0, b: 1}
+    // postcard {a: 128, b: 0} = 80 01 00 -> bincode1 reads {a: 384, b: 0}
+    assert!(stdout.contains("00 01 00"), "unexpected forward witness in:\n{stdout}");
+    assert!(stdout.contains("80 01 00"), "unexpected rollback witness in:\n{stdout}");
+
+    let jout = bin(&[
+        s1.to_str().unwrap(),
+        s2.to_str().unwrap(),
+        "--old-codec",
+        "bincode1",
+        "--new-codec",
+        "bincode2",
+        "--format",
+        "json",
+    ]);
+    let json = text(&jout);
+    assert_eq!(jout.status.code(), Some(1), "json={json}");
+    assert!(json.contains("\"old_codec\":\"bincode1\""));
+    assert!(json.contains("\"new_codec\":\"bincode2\""));
+    assert!(json.contains("\"writer_codec\":\"bincode1\",\"reader_codec\":\"bincode2\""));
+    assert!(json.contains("\"writer_codec\":\"bincode2\",\"reader_codec\":\"bincode1\""));
+
+    // Invalid codec flag combinations must exit 64.
+    assert_eq!(bin(&[s1.to_str().unwrap(), s2.to_str().unwrap(), "--old-codec", "bincode1"]).status.code(), Some(64));
+    assert_eq!(bin(&[s1.to_str().unwrap(), s2.to_str().unwrap(), "--codec", "postcard", "--old-codec", "bincode1", "--new-codec", "postcard"]).status.code(), Some(64));
+    assert_eq!(bin(&["history", s1.to_str().unwrap(), s2.to_str().unwrap(), "--old-codec", "bincode1", "--new-codec", "postcard"]).status.code(), Some(64));
+
+    let _ = fs::remove_file(s1);
+    let _ = fs::remove_file(s2);
 }
 
 #[test]

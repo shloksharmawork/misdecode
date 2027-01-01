@@ -190,7 +190,8 @@ impl Chooser {
 }
 
 struct Run<'a, 'c> {
-    codec: Codec,
+    wcodec: Codec,
+    rcodec: Codec,
     b: Bounds,
     cap: usize,
     ch: &'c mut Chooser,
@@ -271,7 +272,7 @@ impl<'a, 'c> Run<'a, 'c> {
             let pos = self.push(&[Set::FULL]);
             return Val::Num(Num { pos, leb: false, sem });
         }
-        match self.codec {
+        match self.wcodec {
             Codec::Bincode1 => {
                 let pos = self.push(&vec![Set::FULL; w]);
                 Val::Num(Num { pos, leb: false, sem })
@@ -322,7 +323,7 @@ impl<'a, 'c> Run<'a, 'c> {
 
     fn write_str(&mut self) -> Val {
         let n = self.ch.choose(self.b.str_bytes + 1);
-        let l = self.codec.len(n as u64);
+        let l = self.wcodec.len(n as u64);
         self.push_const(&l);
         // all valid UTF-8 strings of exactly n bytes, n <= 2
         let ascii = Set::range(0, 0x7f);
@@ -344,7 +345,7 @@ impl<'a, 'c> Run<'a, 'c> {
     fn step(&mut self) -> Result<bool, Stop> {
         let Some(it) = self.stack.pop() else { return Ok(false) };
         let ty: &'a Type = it.ty;
-        self.owed -= min_len(self.codec, ty);
+        self.owed -= min_len(self.wcodec, ty);
         let mut kids: Vec<Item<'a>> = Vec::new();
         let node = match ty {
             Type::Bool => {
@@ -355,12 +356,12 @@ impl<'a, 'c> Run<'a, 'c> {
             Type::Uint(w) => Node::Leaf(self.write_uint(*w, Sem::Unsigned)),
             Type::Int(8) => Node::Leaf(self.write_uint(8, Sem::Signed(8))),
             Type::Int(w) => {
-                let sem = if self.codec == Codec::Bincode1 { Sem::Signed(*w as u32) } else { Sem::ZigZag };
+                let sem = if self.wcodec == Codec::Bincode1 { Sem::Signed(*w as u32) } else { Sem::ZigZag };
                 Node::Leaf(self.write_uint(*w, sem))
             }
             Type::Str => Node::Leaf(self.write_str()),
             Type::Uuid => {
-                let l = self.codec.len(16);
+                let l = self.wcodec.len(16);
                 self.push_const(&l);
                 Node::Leaf(Val::Uuid(self.push(&[Set::FULL; 16])))
             }
@@ -377,7 +378,7 @@ impl<'a, 'c> Run<'a, 'c> {
             }
             Type::Vec(inner) => {
                 let n = self.ch.choose(self.b.vec + 1);
-                let l = self.codec.len(n as u64);
+                let l = self.wcodec.len(n as u64);
                 self.push_const(&l);
                 let ids: Vec<usize> = (0..n)
                     .map(|i| {
@@ -390,7 +391,7 @@ impl<'a, 'c> Run<'a, 'c> {
             }
             Type::Map(k, v) => {
                 let n = self.ch.choose(self.b.map + 1);
-                let l = self.codec.len(n as u64);
+                let l = self.wcodec.len(n as u64);
                 self.push_const(&l);
                 let mut ids = Vec::new();
                 for i in 0..n {
@@ -412,7 +413,7 @@ impl<'a, 'c> Run<'a, 'c> {
             ),
             Type::Enum(vs) => {
                 let i = self.ch.choose(vs.len());
-                let tag = self.codec.tag(i);
+                let tag = self.wcodec.tag(i);
                 self.push_const(&tag);
                 let base = child(&it.path, Seg::Variant(&vs[i].name));
                 Node::Enum(
@@ -431,7 +432,7 @@ impl<'a, 'c> Run<'a, 'c> {
         };
         self.arena[it.id] = node;
         kids.reverse();
-        self.owed += kids.iter().map(|k| min_len(self.codec, k.ty)).sum::<usize>();
+        self.owed += kids.iter().map(|k| min_len(self.wcodec, k.ty)).sum::<usize>();
         self.stack.extend(kids);
         if self.lower_bound() > self.cap {
             return Err(Stop::Cut);
@@ -479,10 +480,10 @@ impl<'a, 'c> Run<'a, 'c> {
         Ok(Num { pos, leb: false, sem })
     }
     fn read_uint(&mut self, bits: u8) -> Result<Num, Stop> {
-        if bits == 8 || self.codec == Codec::Bincode1 {
+        if bits == 8 || self.rcodec == Codec::Bincode1 {
             return self.read_fixed(bits as usize / 8, Sem::Unsigned);
         }
-        if self.codec == Codec::Bincode2 {
+        if self.rcodec == Codec::Bincode2 {
             let p = self.byte()?;
             let mut cells = vec![Set::range(0, 250), Set::one(251)];
             if bits >= 32 {
@@ -613,26 +614,28 @@ impl<'a, 'c> Run<'a, 'c> {
     }
 
     fn read(&mut self, ty: &'a Type, path: &[Seg<'a>]) -> Result<Val, Stop> {
-        // aligned skip (I3): first expand enclosing structs, which emit no bytes
-        while self.pos == self.buf.len() {
-            match self.stack.last() {
-                Some(i) if matches!(i.ty, Type::Struct(_)) && i.path.len() < path.len() && path.starts_with(&i.path) => {
-                    self.step()?;
+        // aligned skip (I3): sound only when writer and reader share the same codec.
+        if self.wcodec == self.rcodec {
+            while self.pos == self.buf.len() {
+                match self.stack.last() {
+                    Some(i) if matches!(i.ty, Type::Struct(_)) && i.path.len() < path.len() && path.starts_with(&i.path) => {
+                        self.step()?;
+                    }
+                    _ => break,
                 }
-                _ => break,
             }
-        }
-        if self.pos == self.buf.len() && self.stack.last().map_or(false, |i| i.path == path && i.ty == ty) {
-            let it = self.stack.pop().expect("checked");
-            self.owed -= min_len(self.codec, ty);
-            let enc = min_encoding(self.codec, ty);
-            self.push_const(&enc);
-            self.pos = self.buf.len();
-            self.arena[it.id] = Node::Leaf(Val::Skipped);
-            if self.lower_bound() > self.cap {
-                return Err(Stop::Cut);
+            if self.pos == self.buf.len() && self.stack.last().map_or(false, |i| i.path == path && i.ty == ty) {
+                let it = self.stack.pop().expect("checked");
+                self.owed -= min_len(self.wcodec, ty);
+                let enc = min_encoding(self.wcodec, ty);
+                self.push_const(&enc);
+                self.pos = self.buf.len();
+                self.arena[it.id] = Node::Leaf(Val::Skipped);
+                if self.lower_bound() > self.cap {
+                    return Err(Stop::Cut);
+                }
+                return Ok(Val::Skipped);
             }
-            return Ok(Val::Skipped);
         }
         Ok(match ty {
             Type::Bool => {
@@ -642,7 +645,7 @@ impl<'a, 'c> Run<'a, 'c> {
             Type::Uint(w) => Val::Num(self.read_uint(*w)?),
             Type::Int(8) => Val::Num(self.read_fixed(1, Sem::Signed(8))?),
             Type::Int(w) => {
-                if self.codec == Codec::Bincode1 {
+                if self.rcodec == Codec::Bincode1 {
                     Val::Num(self.read_fixed(*w as usize / 8, Sem::Signed(*w as u32))?)
                 } else {
                     let mut n = self.read_uint(*w)?;
@@ -684,7 +687,7 @@ impl<'a, 'c> Run<'a, 'c> {
             }
             Type::Struct(fs) => Val::Struct(self.read_fields(fs, path)?),
             Type::Enum(vs) => {
-                let n = if self.codec == Codec::Bincode1 { self.read_fixed(4, Sem::Unsigned)? } else { self.read_uint(32)? };
+                let n = if self.rcodec == Codec::Bincode1 { self.read_fixed(4, Sem::Unsigned)? } else { self.read_uint(32)? };
                 let i = self.concretize(&n, vs.len() as u64 - 1)? as usize;
                 Val::Enum(i, self.read_fields(&vs[i].fields, &child(path, Seg::Variant(&vs[i].name)))?)
             }
@@ -950,7 +953,7 @@ pub fn compare(p: &str, w: &Val, wt: &Type, r: &Val, rt: &Type, buf: &[Set]) -> 
 pub fn decode(codec: Codec, t: &Type, bytes: &[u8]) -> Result<(Val, Vec<Set>, usize), &'static str> {
     let mut ch = Chooser::default();
     let b = Bounds::default();
-    let mut run = Run { codec, b, cap: usize::MAX, ch: &mut ch, buf: vec![], pos: 0, stack: vec![], arena: vec![], owed: 0 };
+    let mut run = Run { wcodec: codec, rcodec: codec, b, cap: usize::MAX, ch: &mut ch, buf: vec![], pos: 0, stack: vec![], arena: vec![], owed: 0 };
     run.push_const(bytes);
     match run.read(t, &[]) {
         Ok(v) => Ok((v, run.buf, run.pos)),
@@ -998,7 +1001,7 @@ pub fn writer_shapes(codec: Codec, t: &Type) -> Vec<Vec<Vec<u8>>> {
     loop {
         ch.depth = 0;
         let owed = min_len(codec, t);
-        let mut run = Run { codec, b: Bounds::default(), cap: usize::MAX, ch: &mut ch, buf: vec![], pos: 0, stack: vec![], arena: vec![], owed };
+        let mut run = Run { wcodec: codec, rcodec: codec, b: Bounds::default(), cap: usize::MAX, ch: &mut ch, buf: vec![], pos: 0, stack: vec![], arena: vec![], owed };
         let id = run.alloc();
         run.stack.push(Item { id, ty: t, path: vec![] });
         while run.step().expect("uncapped writer") {}
@@ -1044,6 +1047,10 @@ fn keep(slot: &mut Option<Witness>, bytes: Vec<u8>, note: impl FnOnce() -> Strin
 }
 
 pub fn check(codec: Codec, writer: &Type, reader: &Type, b: Bounds) -> Report {
+    check_codecs(codec, codec, writer, reader, b)
+}
+
+pub fn check_codecs(wcodec: Codec, rcodec: Codec, writer: &Type, reader: &Type, b: Bounds) -> Report {
     let (mut total, mut floor) = (0u64, 0usize);
     // iterative deepening on witness length, then branch-and-bound inside the cap
     for cap0 in [12usize, 24, 32].into_iter().chain((36..=96).step_by(4)).chain([usize::MAX]) {
@@ -1060,7 +1067,7 @@ pub fn check(codec: Codec, writer: &Type, reader: &Type, b: Bounds) -> Report {
             }
             runs += 1;
             ch.depth = 0;
-            let mut run = Run { codec, b, cap, ch: &mut ch, buf: vec![], pos: 0, stack: vec![], arena: vec![], owed: min_len(codec, writer) };
+            let mut run = Run { wcodec, rcodec, b, cap, ch: &mut ch, buf: vec![], pos: 0, stack: vec![], arena: vec![], owed: min_len(wcodec, writer) };
             let root = run.alloc();
             run.stack.push(Item { id: root, ty: writer, path: vec![] });
             let outcome = run.read(reader, &[]).and_then(|v| {
@@ -1072,13 +1079,13 @@ pub fn check(codec: Codec, writer: &Type, reader: &Type, b: Bounds) -> Report {
                 Err(Stop::Reject(why)) => {
                     let rest: Vec<&Type> = run.stack.iter().rev().map(|i| i.ty).collect();
                     for t in rest {
-                        let e = min_encoding(codec, t);
+                        let e = min_encoding(wcodec, t);
                         run.push_const(&e);
                     }
                     if rep.loud.as_ref().map_or(true, |w| run.buf.len() <= w.bytes.len()) {
                         let confirmed = [false, true].iter().find_map(|&high| {
                             let c: Vec<u8> = run.buf.iter().map(|s| if high { s.max() } else { s.min() }).collect();
-                            replay_loud(codec, writer, reader, &c, false).then_some(c)
+                            replay_loud(wcodec, rcodec, writer, reader, &c, false).then_some(c)
                         });
                         match confirmed {
                             Some(bytes) => keep(&mut rep.loud, bytes, || why.to_string()),
@@ -1094,7 +1101,7 @@ pub fn check(codec: Codec, writer: &Type, reader: &Type, b: Bounds) -> Report {
                         if rep.loud.as_ref().map_or(true, |w| bytes.len() <= w.bytes.len()) {
                             let confirmed = [false, true].iter().find_map(|&high| {
                                 let c: Vec<u8> = run.buf.iter().map(|s| if high { s.max() } else { s.min() }).collect();
-                                replay_loud(codec, writer, reader, &c, true).then_some(c)
+                                replay_loud(wcodec, rcodec, writer, reader, &c, true).then_some(c)
                             });
                             match confirmed {
                                 Some(c) => keep(&mut rep.loud, c, || "trailing bytes".to_string()),
@@ -1108,7 +1115,7 @@ pub fn check(codec: Codec, writer: &Type, reader: &Type, b: Bounds) -> Report {
                             for &(p, x) in &d.pin {
                                 c[p] = x;
                             }
-                            replay(codec, writer, reader, &c).then_some(c)
+                            replay_codecs(wcodec, rcodec, writer, reader, &c).then_some(c)
                         });
                         match confirmed {
                             Some(c) => {
@@ -1122,7 +1129,7 @@ pub fn check(codec: Codec, writer: &Type, reader: &Type, b: Bounds) -> Report {
                         if rep.ignored.as_ref().map_or(true, |w| run.buf.len() <= w.bytes.len()) {
                             let confirmed = [false, true].iter().find_map(|&high| {
                                 let c: Vec<u8> = run.buf.iter().map(|s| if high { s.max() } else { s.min() }).collect();
-                                replay_ignored(codec, writer, reader, &c).then_some(c)
+                                replay_ignored(wcodec, rcodec, writer, reader, &c).then_some(c)
                             });
                             match confirmed {
                                 Some(c) => {
@@ -1196,7 +1203,11 @@ fn dedup_maps(v: &mut Val, t: &Type, buf: &[Set]) {
 
 /// The writer type consumes the bytes exactly and the reader accepts a different value.
 pub fn replay(codec: Codec, writer: &Type, reader: &Type, bytes: &[u8]) -> bool {
-    let (Ok((wv, buf, wn)), Ok((mut rv, _, _))) = (decode(codec, writer, bytes), decode(codec, reader, bytes)) else {
+    replay_codecs(codec, codec, writer, reader, bytes)
+}
+
+pub fn replay_codecs(wcodec: Codec, rcodec: Codec, writer: &Type, reader: &Type, bytes: &[u8]) -> bool {
+    let (Ok((wv, buf, wn)), Ok((mut rv, _, _))) = (decode(wcodec, writer, bytes), decode(rcodec, reader, bytes)) else {
         return false;
     };
     // both decodes index the same concrete bytes, so `buf` serves both values
@@ -1204,21 +1215,21 @@ pub fn replay(codec: Codec, writer: &Type, reader: &Type, bytes: &[u8]) -> bool 
     wn == bytes.len() && compare("", &wv, writer, &rv, reader, &buf).is_some()
 }
 
-fn replay_loud(codec: Codec, writer: &Type, reader: &Type, bytes: &[u8], strict_trailing: bool) -> bool {
-    let Ok((_, _, wn)) = decode(codec, writer, bytes) else {
+fn replay_loud(wcodec: Codec, rcodec: Codec, writer: &Type, reader: &Type, bytes: &[u8], strict_trailing: bool) -> bool {
+    let Ok((_, _, wn)) = decode(wcodec, writer, bytes) else {
         return false;
     };
     if wn != bytes.len() {
         return false;
     }
-    match decode(codec, reader, bytes) {
+    match decode(rcodec, reader, bytes) {
         Err(_) => true,
         Ok((_, _, rn)) => strict_trailing && rn < bytes.len(),
     }
 }
 
-fn replay_ignored(codec: Codec, writer: &Type, reader: &Type, bytes: &[u8]) -> bool {
-    let (Ok((wv, buf, wn)), Ok((mut rv, _, rn))) = (decode(codec, writer, bytes), decode(codec, reader, bytes)) else {
+fn replay_ignored(wcodec: Codec, rcodec: Codec, writer: &Type, reader: &Type, bytes: &[u8]) -> bool {
+    let (Ok((wv, buf, wn)), Ok((mut rv, _, rn))) = (decode(wcodec, writer, bytes), decode(rcodec, reader, bytes)) else {
         return false;
     };
     dedup_maps(&mut rv, reader, &buf);

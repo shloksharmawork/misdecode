@@ -42,7 +42,7 @@ cargo build --release -p misdecode
 cargo test --release -p misdecode
 ```
 
-The core crate has zero dependencies (`cargo tree -p misdecode` prints only `misdecode v0.1.0`) and zero `unsafe` blocks in `src/`. The `oracle/` workspace member (`publish = false`) is the only crate that depends on `serde`, `postcard`, `bincode` 1.3.3, `bincode` 2.0.1, and `uuid`.
+The core crate has zero dependencies (`cargo tree -p misdecode` prints only `misdecode v0.2.0`) and zero `unsafe` blocks in `src/`. The `oracle/` workspace member (`publish = false`) is the only crate that depends on `serde`, `postcard`, `bincode` 1.3.3, `bincode` 2.0.1, and `uuid`.
 
 ## Usage
 
@@ -52,6 +52,28 @@ Compare two schema files in both directions (`new reads old` and `old reads new`
 misdecode OLD.rs NEW.rs --codec postcard|bincode1|bincode2 [options]
 ```
 
+Check a cross-codec migration (for example `bincode1` → `postcard` or `bincode2` → `postcard` after `RUSTSEC-2025-0141`):
+
+```sh
+misdecode OLD.rs NEW.rs --old-codec bincode1 --new-codec postcard [options]
+```
+
+Example on `struct Msg { a: u16, b: u8 }` migrating from `bincode1` to `postcard`:
+
+```text
+codecs: OLD=bincode1 NEW=postcard
+new code reads OLD data   SILENT      accepted, wrong value   [2 paths]
+  first wrong field: a
+  shortest witness (3 bytes): 00 01 00
+    writer meant: {a: 256, b: 0}
+    reader got  : {a: 0, b: 1}
+old code reads NEW data   SILENT      accepted, wrong value   [3 paths]
+  first wrong field: a
+  shortest witness (3 bytes): 80 01 00
+    writer meant: {a: 128, b: 0}
+    reader got  : {a: 384, b: 0}
+```
+
 Check every ordered pair across a version history (for `i < j`, tests both `Vj reads Vi` and `Vi reads Vj`):
 
 ```sh
@@ -59,13 +81,15 @@ misdecode history V1.rs V2.rs V3.rs ... --codec postcard|bincode1|bincode2 [opti
 ```
 
 Options:
+- `--codec C` — codec for both schemas (`postcard`, `bincode1`, or `bincode2`).
+- `--old-codec C`, `--new-codec C` — separate writer/reader codecs for two-file migration checks (aligned subtree skipping is automatically disabled when codecs differ).
 - `--type T` — root struct or enum name (defaults to the first item in each file).
 - `--rename OLD=NEW` — treat `NEW` as a rename of `OLD` (also supports scoped `Type.OLD=NEW`).
 - `--strict-trailing` — treat unread trailing bytes as `LOUD` instead of `IGNORED`.
 - `--bound N` — max `Vec` and `String` length in `0..=16` (default `2`; strings longer than `2` bytes are ASCII-only).
 - `--max-paths N` — path budget per iterative-deepening pass before returning `UNDECIDED` (default `3000000`).
 - `--minimize-paths N` — extra paths spent shortening a witness after finding one (default `200000`).
-- `--format text|json` — human-readable text (default) or JSON with `{writer, reader, direction, verdict, field, witness_hex, witness_len, shortest_proven, floor, paths, writer_value, reader_value, bounds}` per directed check.
+- `--format text|json` — human-readable text (default) or JSON with `{writer, reader, writer_codec, reader_codec, direction, verdict, field, witness_hex, witness_len, shortest_proven, floor, paths, writer_value, reader_value, bounds}` per directed check.
 - `-h, --help`, `-V, --version`.
 
 ### Verdicts
@@ -113,19 +137,21 @@ Measured on WSL2 Ubuntu 24.04 (`rustc 1.101.0`, `--release`, single host):
 
 | Check | Result | Time |
 |---|---|---:|
-| `cargo test --release -p misdecode` (`edges` + `regressions`) | 11 passed, 0 failed | < 1 s |
-| `dora` fixture (`bincode2`) | `SILENT` (48 B floor 44 B; 28 B shortest), byte-identical across runs | 4.18 s |
-| Differential, exhaustive (`1,000` schema pairs x 3 codecs = `3,000` checks, `5,458,992` values) | `0` failures; `2,628` witnesses audited and matched brute-force shortest length | 13.51 s |
-| Differential, sampled (`400` schema pairs x 3 codecs = `1,200` checks, `3,600,000` values) | `0` failures; `1,113` witnesses audited; `19` `UNDECIDED` (1.6%); p99 `2,703 ms`, max `7,176 ms` | — |
-| Boundary (`16,843,009` UTF-8 strings, `60` retype checks / `3,932,160` values, `1,648,515` writer-coverage values, `176,000` shape samples) | `0` failures | 14.66 s |
+| `cargo test --release -p misdecode` (`edges` + `regressions`) | 12 passed, 0 failed | < 1 s |
+| `dora` fixture (`bincode2`) | `SILENT` (48 B floor 44 B; 28 B shortest), byte-identical across runs | 4.48 s |
+| Differential, cross-codec (`200` schema pairs x 6 ordered codec pairs = `1,200` checks, `1,670,670` values) | `0` failures; `912` witnesses audited; `8` `UNDECIDED` (0.7%) | 28.06 s |
+| Differential, exhaustive (`1,000` schema pairs x 3 codecs = `3,000` checks, `5,458,992` values) | `0` failures; `2,628` witnesses audited and matched brute-force shortest length | 14.67 s |
+| Differential, sampled (`400` schema pairs x 3 codecs = `1,200` checks, `3,600,000` values) | `0` failures; `1,113` witnesses audited; `19` `UNDECIDED` (1.6%); p99 `2,692 ms`, max `8,309 ms` | — |
+| Boundary (`16,843,009` UTF-8 strings, `60` retype checks / `3,932,160` values, `1,648,515` writer-coverage values, `176,000` shape samples) | `0` failures | 15.91 s |
 | Planted bugs `M1..M6` (`mutants.py` + `mutants.py boundary`) | `6/6` caught (`M1, M2, M4, M6` by random tiers; `M3, M5` only by boundary tier) | ~80 s |
 
-All `LOUD`, `IGNORED`, and `SILENT` witnesses returned by `check()` are concretely replayed against `decode()` before being kept (falling back to `UNDECIDED` if unconfirmed).
+All `LOUD`, `IGNORED`, and `SILENT` witnesses returned by `check()` / `check_codecs()` are concretely replayed against `decode()` before being kept (falling back to `UNDECIDED` if unconfirmed).
 
 Run the oracle and mutant checks yourself:
 
 ```sh
 cargo build --release --workspace
+./target/release/oracle 200 cross
 ./target/release/oracle 1000 exhaustive
 ./target/release/oracle 0 boundary
 ./target/release/oracle 400 sampled

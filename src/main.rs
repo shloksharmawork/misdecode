@@ -1,4 +1,4 @@
-use misdecode::engine::{check, decode, show, Bounds, Codec, Report, Verdict, Witness};
+use misdecode::engine::{check_codecs, decode, show, Bounds, Codec, Report, Verdict, Witness};
 use misdecode::schema::{self, Schema, Type};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::exit;
@@ -7,10 +7,16 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const USAGE: &str = "\
 usage:
-  misdecode OLD.rs NEW.rs --codec postcard|bincode1|bincode2 [options]
-  misdecode history V1.rs V2.rs [V3.rs ...] --codec postcard|bincode1|bincode2 [options]
+  misdecode OLD.rs NEW.rs --codec C [options]
+  misdecode OLD.rs NEW.rs --old-codec C1 --new-codec C2 [options]
+  misdecode history V1.rs V2.rs [V3.rs ...] --codec C [options]
+
+codecs: postcard | bincode1 | bincode2
 
 options:
+  --codec C             codec for both schemas (same as --old-codec C --new-codec C)
+  --old-codec C         codec used by OLD.rs (cross-codec migration check)
+  --new-codec C         codec used by NEW.rs (cross-codec migration check)
   --type T              root struct/enum name (defaults to first item in each file)
   --rename OLD=NEW      treat NEW as a rename of OLD (also accepts Type.OLD=NEW)
   --strict-trailing     classify unread trailing bytes as LOUD instead of IGNORED
@@ -38,6 +44,8 @@ enum Format {
 struct CheckEntry {
     writer_file: String,
     reader_file: String,
+    writer_codec: Codec,
+    reader_codec: Codec,
     direction: String,
     verdict: Verdict,
     field: Option<String>,
@@ -53,6 +61,15 @@ struct CheckEntry {
 fn die(msg: &str) -> ! {
     eprintln!("error: {msg}");
     exit(64)
+}
+
+fn parse_codec(s: &str) -> Codec {
+    match s {
+        "postcard" => Codec::Postcard,
+        "bincode1" => Codec::Bincode1,
+        "bincode2" => Codec::Bincode2,
+        c => die(&format!("unknown codec {c}")),
+    }
 }
 
 fn codec_name(c: Codec) -> &'static str {
@@ -139,8 +156,10 @@ fn print_bounds_header(b: Bounds) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_one(
-    codec: Codec,
+    wcodec: Codec,
+    rcodec: Codec,
     b: Bounds,
     writer_file: &str,
     reader_file: &str,
@@ -149,7 +168,7 @@ fn run_one(
     r: &Type,
     fmt: Format,
 ) -> CheckEntry {
-    let rep: Report = check(codec, w, r, b);
+    let rep: Report = check_codecs(wcodec, rcodec, w, r, b);
     let witness: Option<&Witness> = match rep.verdict {
         Verdict::Silent => Some(rep.silent.as_ref().expect("silent witness")),
         Verdict::Loud => Some(rep.loud.as_ref().expect("loud witness")),
@@ -163,12 +182,14 @@ fn run_one(
         None
     };
     let (writer_value, reader_value) = match witness {
-        Some(x) => (Some(decode_summary(codec, w, &x.bytes)), Some(decode_summary(codec, r, &x.bytes))),
+        Some(x) => (Some(decode_summary(wcodec, w, &x.bytes)), Some(decode_summary(rcodec, r, &x.bytes))),
         None => (None, None),
     };
     let entry = CheckEntry {
         writer_file: writer_file.to_string(),
         reader_file: reader_file.to_string(),
+        writer_codec: wcodec,
+        reader_codec: rcodec,
         direction,
         verdict: rep.verdict,
         field,
@@ -191,8 +212,8 @@ fn run_one(
         println!("{:<26}{head}   [{} paths]", entry.direction, entry.paths);
         let print = |label: &str, x: &Witness| {
             println!("  {label} ({} bytes): {}", x.bytes.len(), hex_bytes(&x.bytes));
-            println!("    writer meant: {}", decode_summary(codec, w, &x.bytes));
-            println!("    reader got  : {}", decode_summary(codec, r, &x.bytes));
+            println!("    writer meant: {}", decode_summary(wcodec, w, &x.bytes));
+            println!("    reader got  : {}", decode_summary(rcodec, r, &x.bytes));
         };
         match rep.verdict {
             Verdict::Silent => {
@@ -213,13 +234,19 @@ fn run_one(
     entry
 }
 
-fn print_json(mode: &str, codec: Codec, b: Bounds, versions: &[String], entries: &[CheckEntry]) {
+fn print_json(mode: &str, old_codec: Codec, new_codec: Codec, b: Bounds, versions: &[String], entries: &[CheckEntry]) {
     let bounds = json_bounds(b);
+    let codec_field = if old_codec == new_codec {
+        json_escape(codec_name(old_codec))
+    } else {
+        json_escape(&format!("{}->{}", codec_name(old_codec), codec_name(new_codec)))
+    };
     let mut out = String::new();
     out.push_str(&format!(
-        "{{\"mode\":{},\"codec\":{},\"bounds\":{bounds}",
+        "{{\"mode\":{},\"codec\":{codec_field},\"old_codec\":{},\"new_codec\":{},\"bounds\":{bounds}",
         json_escape(mode),
-        json_escape(codec_name(codec))
+        json_escape(codec_name(old_codec)),
+        json_escape(codec_name(new_codec)),
     ));
     if mode == "history" {
         let vs: Vec<String> = versions.iter().map(|v| json_escape(v)).collect();
@@ -235,9 +262,11 @@ fn print_json(mode: &str, codec: Codec, b: Bounds, versions: &[String], entries:
             None => "null".to_string(),
         };
         out.push_str(&format!(
-            "{{\"writer\":{},\"reader\":{},\"direction\":{},\"verdict\":{},\"field\":{},\"witness_hex\":{},\"witness_len\":{wlen},\"shortest_proven\":{},\"floor\":{},\"paths\":{},\"writer_value\":{},\"reader_value\":{},\"bounds\":{bounds}}}",
+            "{{\"writer\":{},\"reader\":{},\"writer_codec\":{},\"reader_codec\":{},\"direction\":{},\"verdict\":{},\"field\":{},\"witness_hex\":{},\"witness_len\":{wlen},\"shortest_proven\":{},\"floor\":{},\"paths\":{},\"writer_value\":{},\"reader_value\":{},\"bounds\":{bounds}}}",
             json_escape(&e.writer_file),
             json_escape(&e.reader_file),
+            json_escape(codec_name(e.writer_codec)),
+            json_escape(codec_name(e.reader_codec)),
             json_escape(&e.direction),
             json_escape(verdict_name(e.verdict)),
             json_opt_str(&e.field),
@@ -274,8 +303,8 @@ fn run() -> i32 {
         false
     };
 
-    let (mut files, mut root, mut codec, mut renames, mut b, mut fmt) =
-        (Vec::new(), None, None, Vec::new(), Bounds::default(), Format::Text);
+    let (mut files, mut root, mut codec, mut old_codec, mut new_codec, mut renames, mut b, mut fmt) =
+        (Vec::new(), None, None, None, None, Vec::new(), Bounds::default(), Format::Text);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().unwrap_or_else(|| die("missing flag value"));
@@ -289,14 +318,9 @@ fn run() -> i32 {
                 return 0;
             }
             "--type" => root = Some(val()),
-            "--codec" => {
-                codec = Some(match val().as_str() {
-                    "postcard" => Codec::Postcard,
-                    "bincode1" => Codec::Bincode1,
-                    "bincode2" => Codec::Bincode2,
-                    c => die(&format!("unknown codec {c}")),
-                })
-            }
+            "--codec" => codec = Some(parse_codec(&val())),
+            "--old-codec" => old_codec = Some(parse_codec(&val())),
+            "--new-codec" => new_codec = Some(parse_codec(&val())),
             "--rename" => {
                 let v = val();
                 let (o, n) = v.split_once('=').unwrap_or_else(|| die("--rename OLD=NEW or Type.OLD=NEW"));
@@ -329,14 +353,26 @@ fn run() -> i32 {
         }
     }
 
-    if history_mode {
+    let (old_c, new_c) = if history_mode {
         if files.len() < 2 {
             die("usage: misdecode history V1.rs V2.rs [V3.rs ...] --codec postcard|bincode1|bincode2 [options]");
         }
-    } else if files.len() != 2 {
-        die("usage: misdecode OLD.rs NEW.rs --codec postcard|bincode1|bincode2 [--type T] [--rename OLD=NEW] [--strict-trailing] [--bound N] [--max-paths N] [--minimize-paths N] [--format text|json]");
-    }
-    let codec = codec.unwrap_or_else(|| die("--codec is required"));
+        if old_codec.is_some() || new_codec.is_some() {
+            die("--old-codec / --new-codec are only supported in two-file comparison mode");
+        }
+        let c = codec.unwrap_or_else(|| die("--codec is required"));
+        (c, c)
+    } else {
+        if files.len() != 2 {
+            die("usage: misdecode OLD.rs NEW.rs (--codec C | --old-codec C1 --new-codec C2) [options]");
+        }
+        match (codec, old_codec, new_codec) {
+            (Some(c), None, None) => (c, c),
+            (None, Some(oc), Some(nc)) => (oc, nc),
+            (Some(_), _, _) => die("use either --codec or --old-codec/--new-codec, not both"),
+            (None, _, _) => die("specify --codec C, or both --old-codec C1 and --new-codec C2"),
+        }
+    };
 
     let mut entries = Vec::new();
     let mut worst = 0;
@@ -348,18 +384,21 @@ fn run() -> i32 {
         let old = resolve_type(&files[0], &old_schema, root.as_deref());
         let new = resolve_type(&files[1], &new_schema, root.as_deref());
         if fmt == Format::Text {
+            if old_c != new_c {
+                println!("codecs: OLD={} NEW={}", codec_name(old_c), codec_name(new_c));
+            }
             print_bounds_header(b);
         }
-        for (title, wf, rf, w, r) in [
-            ("new code reads OLD data", &files[0], &files[1], &old, &new),
-            ("old code reads NEW data", &files[1], &files[0], &new, &old),
+        for (title, wf, rf, wc, rc, w, r) in [
+            ("new code reads OLD data", &files[0], &files[1], old_c, new_c, &old, &new),
+            ("old code reads NEW data", &files[1], &files[0], new_c, old_c, &new, &old),
         ] {
-            let e = run_one(codec, b, wf, rf, title.to_string(), w, r, fmt);
+            let e = run_one(wc, rc, b, wf, rf, title.to_string(), w, r, fmt);
             worst = worst.max(priority(e.verdict));
             entries.push(e);
         }
         if fmt == Format::Json {
-            print_json("pair", codec, b, &files, &entries);
+            print_json("pair", old_c, new_c, b, &files, &entries);
         }
     } else {
         let mut orig_types = Vec::with_capacity(files.len());
@@ -391,14 +430,14 @@ fn run() -> i32 {
                     (format!("{} reads {}", files[j], files[i]), &files[i], &files[j], w_old, r_new),
                     (format!("{} reads {}", files[i], files[j]), &files[j], &files[i], r_new, w_old),
                 ] {
-                    let e = run_one(codec, b, wf, rf, title, w, r, fmt);
+                    let e = run_one(old_c, new_c, b, wf, rf, title, w, r, fmt);
                     worst = worst.max(priority(e.verdict));
                     entries.push(e);
                 }
             }
         }
         if fmt == Format::Json {
-            print_json("history", codec, b, &files, &entries);
+            print_json("history", old_c, new_c, b, &files, &entries);
         }
     }
 

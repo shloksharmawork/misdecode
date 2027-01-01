@@ -106,4 +106,4 @@ These were checked through search results and abstracts, not full reading.
 
 ## Unverified
 No legal patent review; no users yet.
-(v0.1.0 verified on GitHub Actions `ubuntu-24.04` at `217870c` and WSL2 Ubuntu 24.04 with `rustc 1.101.0`: `edges` + `regressions` 11/11, `dora` 4.18 s byte-identical, exhaustive 3,000 checks 0 failures, boundary 0 failures, sampled 1,200 checks 0 failures / 19 UNDECIDED, mutants 6/6 caught across tiers.)
+(v0.2.0 adds `--old-codec` / `--new-codec` cross-codec migrations with aligned-skip disabled when codecs differ; verified on WSL2 Ubuntu 24.04 with `rustc 1.101.0`: `edges` + `regressions` 12/12, `dora` 4.48 s byte-identical, cross-codec 1,200 checks 0 failures / 8 UNDECIDED, exhaustive 3,000 checks 0 failures, boundary 0 failures, sampled 1,200 checks 0 failures / 19 UNDECIDED, mutants 6/6 caught across tiers.)
