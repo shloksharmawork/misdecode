@@ -13,6 +13,7 @@ jobs:
           test "$(cargo tree -p misdecode | wc -l)" -eq 1
       - run: cargo test --release -p misdecode
       - run: cargo build --release --workspace
+      - run: ./target/release/oracle 200 cross
       - run: ./target/release/oracle 1000 exhaustive
       - run: ./target/release/oracle 0 boundary
       - run: ./target/release/oracle 400 sampled
